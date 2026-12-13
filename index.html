@@ -3,92 +3,185 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Player</title>
+<title>Movie Player</title>
 <style>
-  html, body {
-    margin: 0; padding: 0; height: 100%;
-    background: #000; overflow: hidden;
+  :root {
+    --bg:#0b0d12; --surface:#151922; --surface-2:#1d2230; --border:#2a3142;
+    --text:#e6e9f0; --muted:#8b93a7; --accent:#6c5ce7; --accent-2:#a29bfe;
+    --danger:#ff6b6b; --green:#2ecc71; --warn:#f39c12;
   }
-  #player { width: 100%; height: 100%; border: 0; display: block; }
-  #msg {
-    color: #eee; font-family: system-ui, sans-serif;
-    display: flex; align-items: center; justify-content: center;
-    height: 100%; text-align: center; padding: 20px;
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height:100vh; display:flex; align-items:center; justify-content:center;
+    padding:24px; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    color:var(--text);
+    background:
+      radial-gradient(1200px 600px at 15% -10%, #1b1740 0%, transparent 60%),
+      radial-gradient(900px 500px at 110% 110%, #16233a 0%, transparent 55%),
+      var(--bg);
   }
+  .card {
+    width:100%; max-width:960px; background:var(--surface);
+    border:1px solid var(--border); border-radius:18px; padding:26px;
+    box-shadow:0 30px 80px -30px rgba(0,0,0,.85);
+  }
+  h1 { font-size:1.5rem; font-weight:700; letter-spacing:-.02em; margin-bottom:4px; }
+  h1 span {
+    background:linear-gradient(135deg,var(--accent),var(--accent-2));
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+  }
+  .subtitle { color:var(--muted); font-size:.9rem; margin-bottom:22px; }
+  .controls { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:16px; }
+  .field { flex:1 1 180px; }
+  .field input, .field select {
+    width:100%; height:48px; padding:0 14px; font-size:1rem; color:var(--text);
+    background:var(--surface-2); border:1px solid var(--border);
+    border-radius:10px; outline:none;
+  }
+  .field select { flex:0 0 130px; cursor:pointer; appearance:none;
+    background-image:url("data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b93a7' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat:no-repeat; background-position:right 12px center;
+    background-size:16px; padding-right:36px;
+  }
+  .play-btn {
+    height:48px; padding:0 26px; font-size:1rem; font-weight:650; color:#fff;
+    background:linear-gradient(135deg,var(--accent),var(--accent-2));
+    border:none; border-radius:10px; cursor:pointer;
+  }
+  .frame-wrap {
+    position:relative; width:100%; aspect-ratio:16/9; background:#000;
+    border:1px solid var(--border); border-radius:14px; overflow:hidden;
+  }
+  .frame-wrap iframe { width:100%; height:100%; border:0; display:none; background:#000; }
+  .frame-wrap iframe.show { display:block; }
+  .status {
+    display:flex; align-items:center; justify-content:space-between;
+    gap:12px; margin-top:14px; font-size:.85rem; color:var(--muted);
+  }
+  .status .badge { display:inline-flex; align-items:center; gap:7px; }
+  .status .dot { width:8px; height:8px; border-radius:50%; background:var(--muted); }
+  .status .dot.live { background:var(--green); box-shadow:0 0 8px var(--green); }
+  .status .dot.warn { background:var(--warn); }
+  .log {
+    margin-top:14px; padding:12px 14px; background:#0a0c11;
+    border:1px solid var(--border); border-radius:10px;
+    font-family:ui-monospace,monospace; font-size:.76rem;
+    color:#8a93a7; max-height:150px; overflow:auto; display:none;
+  }
+  .log.show { display:block; }
+  .log .line { padding:2px 0; white-space:pre-wrap; word-break:break-word; }
+  .log .line.ok { color:#5ec27e; }
+  .log .line.fail { color:#ff8a8a; }
 </style>
 </head>
 <body>
-<div id="msg">Initialising…</div>
-<iframe id="player" allowfullscreen referrerpolicy="origin" style="display:none"></iframe>
+<div class="card">
+  <h1>🎬 <span>Movie Player</span></h1>
+  <p class="subtitle">Plain iframe + beforeunload warning. No sandbox, no detection.</p>
+
+  <form class="controls" id="player-form" autocomplete="off">
+    <div class="field">
+      <input id="tmdb-id" type="text" inputmode="numeric"
+             placeholder="TMDB ID (e.g. 500)" />
+    </div>
+    <div class="field" style="flex:0 0 130px">
+      <select id="media-type">
+        <option value="movie">Movie</option>
+        <option value="tv">TV Show</option>
+      </select>
+    </div>
+    <button class="play-btn" type="submit">▶ Play</button>
+  </form>
+
+  <div class="frame-wrap">
+    <iframe id="player" title="Video player" allowfullscreen referrerpolicy="origin"></iframe>
+  </div>
+
+  <div class="status">
+    <span class="badge">
+      <span class="dot" id="status-dot"></span>
+      <span id="status-text">Idle</span>
+    </span>
+  </div>
+  <div class="log" id="log"></div>
+</div>
 
 <script>
-(function () {
-  'use strict';
+(() => {
+  const form       = document.getElementById('player-form');
+  const input      = document.getElementById('tmdb-id');
+  const typeSelect = document.getElementById('media-type');
+  const iframe     = document.getElementById('player');
+  const statusDot  = document.getElementById('status-dot');
+  const statusText = document.getElementById('status-text');
+  const logEl      = document.getElementById('log');
 
-  const player = document.getElementById('player');
-  const msg    = document.getElementById('msg');
+  const VIDLY_BASE = 'https://vidly.pro';
+  let guardArmed = false;
 
-  // --- Parse query string (type & id) ---
-  const params = new URLSearchParams(location.search);
-  const type = params.get('type') === 'tv' ? 'tv' : 'movie';
-  const id   = params.get('id');
-
-  if (!id || !/^\d+$/.test(id)) {
-    msg.textContent = 'Missing or invalid TMDB id.';
-    relay({ type: 'wrapper-error', reason: 'bad-id' });
-    return;
+  function log(msg, cls = '') {
+    logEl.classList.add('show');
+    const line = document.createElement('div');
+    line.className = 'line ' + cls;
+    line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+    logEl.appendChild(line);
+    logEl.scrollTop = logEl.scrollHeight;
   }
 
-  // --- Build the vidly embed URL ---
-  const targetUrl = `https://vidly.pro/embed/${type}/${encodeURIComponent(id)}`;
-
-  // --- Load vidly in the inner iframe (no sandbox here) ---
-  // The OUTER iframe (in the main page) is what applies the sandbox.
-  msg.textContent = 'Loading player…';
-  let loadCount = 0;
-
-  player.addEventListener('load', () => {
-    loadCount++;
-    msg.style.display = 'none';
-    player.style.display = 'block';
-
-    // Relay load info to the parent page
-    relay({
-      type: 'vidly-load',
-      count: loadCount,
-      src: player.src
-    });
-
-    // If loadCount > 1, vidly navigated itself (e.g. internal redirect).
-    // That is still contained inside our sandbox — it can't touch the top page.
-    if (loadCount > 1) {
-      relay({ type: 'vidly-self-navigated', count: loadCount, src: player.src });
-    }
-  });
-
-  player.addEventListener('error', (e) => {
-    relay({ type: 'vidly-error', reason: String(e && e.message || 'unknown') });
-  });
-
-  player.src = targetUrl;
-
-  // --- postMessage helper ---
-  function relay(payload) {
-    try {
-      window.parent.postMessage(payload, '*');
-    } catch (_) {}
-    // Also log locally for DevTools
-    console.log('[wrapper]', payload.type, payload);
+  function setStatus(text, level = '') {
+    statusText.textContent = text;
+    statusDot.classList.remove('live', 'warn');
+    if (level) statusDot.classList.add(level);
   }
 
-  // --- Detect cross-origin access errors from vidly's scripts ---
-  // (these bubble up as global errors in the wrapper when vidly tries
-  // to do something it's not allowed to)
+  function load(type, id) {
+    const url = `${VIDLY_BASE}/embed/${type}/${encodeURIComponent(id)}`;
+
+    iframe.classList.add('show');
+    iframe.src = url;
+
+    // Arm the beforeunload guard as soon as a movie is loaded
+    guardArmed = true;
+
+    setStatus('Playing (guard armed)', 'live');
+    log(`Loaded ${url}`, 'ok');
+    log('Redirect guard is ON — a "Leave site?" prompt will appear on redirect.');
+  }
+
+  // The core protection: browser asks before leaving the page
+  window.addEventListener('beforeunload', (event) => {
+    if (!guardArmed) return;
+    event.preventDefault();
+    event.returnValue = '';
+    return '';
+  });
+
+  // Detect blocked navigation (some browsers log a warning we can catch)
   window.addEventListener('error', (e) => {
-    const m = String(e.message || '');
-    if (/cross-origin|SecurityError|Blocked|sandbox/i.test(m)) {
-      relay({ type: 'blocked-action', message: m });
+    const msg = String(e.message || '');
+    if (/navigate|navigation|location|redirect/i.test(msg)) {
+      log(`Blocked redirect attempt: ${msg}`, 'fail');
+      setStatus('Redirect blocked', 'live');
     }
+  });
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const id = input.value.trim();
+    if (!/^\d+$/.test(id) || Number(id) <= 0) {
+      setStatus('Invalid TMDB ID', 'warn');
+      return;
+    }
+    load(typeSelect.value, id);
+  });
+
+  window.addEventListener('DOMContentLoaded', () => {
+    const m = location.hash.slice(1).match(/^(movie|tv)\/(\d+)$/);
+    if (!m) return;
+    const [, type, id] = m;
+    input.value = id;
+    typeSelect.value = type;
+    load(type, id);
   });
 })();
 </script>
