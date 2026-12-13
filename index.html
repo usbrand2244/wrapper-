@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Player</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: #000; overflow: hidden;
+  }
+  #player { width: 100%; height: 100%; border: 0; display: block; }
+  #msg {
+    color: #eee; font-family: system-ui, sans-serif;
+    display: flex; align-items: center; justify-content: center;
+    height: 100%; text-align: center; padding: 20px;
+  }
+</style>
+</head>
+<body>
+<div id="msg">Initialising…</div>
+<iframe id="player" allowfullscreen referrerpolicy="origin" style="display:none"></iframe>
+
+<script>
+(function () {
+  'use strict';
+
+  const player = document.getElementById('player');
+  const msg    = document.getElementById('msg');
+
+  // --- Parse query string (type & id) ---
+  const params = new URLSearchParams(location.search);
+  const type = params.get('type') === 'tv' ? 'tv' : 'movie';
+  const id   = params.get('id');
+
+  if (!id || !/^\d+$/.test(id)) {
+    msg.textContent = 'Missing or invalid TMDB id.';
+    relay({ type: 'wrapper-error', reason: 'bad-id' });
+    return;
+  }
+
+  // --- Build the vidly embed URL ---
+  const targetUrl = `https://vidly.pro/embed/${type}/${encodeURIComponent(id)}`;
+
+  // --- Load vidly in the inner iframe (no sandbox here) ---
+  // The OUTER iframe (in the main page) is what applies the sandbox.
+  msg.textContent = 'Loading player…';
+  let loadCount = 0;
+
+  player.addEventListener('load', () => {
+    loadCount++;
+    msg.style.display = 'none';
+    player.style.display = 'block';
+
+    // Relay load info to the parent page
+    relay({
+      type: 'vidly-load',
+      count: loadCount,
+      src: player.src
+    });
+
+    // If loadCount > 1, vidly navigated itself (e.g. internal redirect).
+    // That is still contained inside our sandbox — it can't touch the top page.
+    if (loadCount > 1) {
+      relay({ type: 'vidly-self-navigated', count: loadCount, src: player.src });
+    }
+  });
+
+  player.addEventListener('error', (e) => {
+    relay({ type: 'vidly-error', reason: String(e && e.message || 'unknown') });
+  });
+
+  player.src = targetUrl;
+
+  // --- postMessage helper ---
+  function relay(payload) {
+    try {
+      window.parent.postMessage(payload, '*');
+    } catch (_) {}
+    // Also log locally for DevTools
+    console.log('[wrapper]', payload.type, payload);
+  }
+
+  // --- Detect cross-origin access errors from vidly's scripts ---
+  // (these bubble up as global errors in the wrapper when vidly tries
+  // to do something it's not allowed to)
+  window.addEventListener('error', (e) => {
+    const m = String(e.message || '');
+    if (/cross-origin|SecurityError|Blocked|sandbox/i.test(m)) {
+      relay({ type: 'blocked-action', message: m });
+    }
+  });
+})();
+</script>
+</body>
+</html>
